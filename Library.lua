@@ -2891,7 +2891,7 @@ end
 
 local OnlineFetchIcons, OnlineIcons = pcall(function()
     return (loadstring(
-        game:HttpGet("https://raw.githubusercontent.com/mstudio45/lucide-roblox-direct/refs/heads/main/source.lua")
+        game:HttpGet("https://raw.githubusercontent.com/notpoiu/lucide-roblox-direct/refs/heads/main/source.lua")
     ) :: () -> IconModule)()
 end)
 if OnlineFetchIcons and OnlineIcons then
@@ -9441,13 +9441,13 @@ function Library:CreateWindow(WindowInfo)
 
         Glow = New("ImageLabel", {
             BackgroundTransparency = 1,
-            Position = UDim2.fromOffset(-20, -20),
-            Size = UDim2.new(1, 40, 1, 40),
-            ZIndex = -1,
             Image = CustomImageManager.GetAsset("Glow"),
             ImageColor3 = function()
                 return Library:GetBetterColor(Library.Scheme.AccentColor, -1)
             end,
+            Position = UDim2.fromOffset(-20, -20),
+            Size = UDim2.new(1, 40, 1, 40),
+            ZIndex = -1,
             Parent = MainFrame,
         })
 
@@ -9603,8 +9603,8 @@ function Library:CreateWindow(WindowInfo)
 
         SearchBox = New("TextBox", {
             BackgroundColor3 = "MainColor",
-            Size = WindowInfo.SearchbarSize,
             PlaceholderText = "Search...",
+            Size = WindowInfo.SearchbarSize,
             TextSize = 14,
             TextXAlignment = Enum.TextXAlignment.Left,
             Visible = not (WindowInfo.DisableSearch or false),
@@ -9949,27 +9949,6 @@ function Library:CreateWindow(WindowInfo)
 
     local function ApplyCompact()
         IsCompact = Window:GetSidebarWidth() == WindowInfo.SidebarCompactWidth
-        if WindowInfo.DisableCompactingSnap then
-            IsCompact = Window:GetSidebarWidth() <= WindowInfo.CompactWidthActivation
-        end
-
-        WindowTitle.Visible = not IsCompact
-        if not WindowInfo.Icon then
-            WindowIcon.Visible = IsCompact
-        end
-
-        for _, Button in Library.TabButtons do
-            if not Button.Icon then
-                continue
-            end
-
-            Button.Label.Visible = not IsCompact
-            Button.Padding.PaddingBottom = UDim.new(0, IsCompact and 8 or 11)
-            Button.Padding.PaddingLeft = UDim.new(0, IsCompact and 8 or 12)
-            Button.Padding.PaddingRight = UDim.new(0, IsCompact and 8 or 12)
-            Button.Padding.PaddingTop = UDim.new(0, IsCompact and 8 or 11)
-            Button.Icon.SizeConstraint = IsCompact and Enum.SizeConstraint.RelativeXY or Enum.SizeConstraint.RelativeYY
-        end
     end
 
     function Window:IsSidebarCompacted()
@@ -10030,7 +10009,7 @@ function Library:CreateWindow(WindowInfo)
             local Info = select(1, ...)
             Name = Info.Name or "Tab"
             Icon = Info.Icon
-            Description = Info.Description or "No information provided"
+            Description = Info.Description or "No information for this tab."
             Fullsize = Info.Fullsize
             Order = Info.Order
         else
