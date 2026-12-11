@@ -563,15 +563,19 @@ end)
 
 Library:AddDraggableLabel("This is a Draggable Label")
 
--- Inventory Viewer: same look as the Keybinds indicator, with status pills on top
+-- Inventory Viewer: grid of a player's items (same look as the Keybinds menu)
 local InventoryViewer = Library:CreateInventoryViewer({ Title = "Inventory", Visible = false })
-InventoryViewer:AddStatus("Manipulated")                                  -- preset colour (orange)
-InventoryViewer:AddStatus("Wallbangable")                                 -- preset colour (red)
-InventoryViewer:AddStatus("Target", { Color = "AccentColor", Text = "Locked" }) -- follows the theme accent
-
--- Viewer:Track(Player) fills the grid from the player's Backpack / Character and keeps it updated.
--- For manual control use Viewer:AddTool(Name, ImageId, { Equipped = true }) and Viewer:RemoveAllTools().
+-- Track fills the grid from the Backpack / Character and keeps it updated.
+-- For manual control use InventoryViewer:AddTool(Name, ImageId, { Equipped = true }) and :RemoveAllTools().
 InventoryViewer:Track(game:GetService("Players").LocalPlayer)
+
+-- Target HUD (indicator): avatar, name, health bar and status pills
+local TargetHud = Library:CreateTargetHud({ Title = "Target", Visible = false })
+TargetHud:AddStatus("Manipulated")                                  -- preset colour (orange)
+TargetHud:AddStatus("Wallbangable")                                 -- preset colour (red)
+TargetHud:AddStatus("Target", { Color = "AccentColor", Text = "Locked" }) -- follows the theme accent
+TargetHud:Track(game:GetService("Players").LocalPlayer)             -- your target here; keeps health in sync
+TargetHud:SetInfo("12 studs")                                       -- optional line under the name
 
 local MenuGroup = Tabs["UI Settings"]:AddGroupbox({
 	Side = "Left",
@@ -595,19 +599,27 @@ MenuGroup:AddToggle("InventoryViewerOpen", {
 	end,
 })
 
-MenuGroup:AddToggle("InventoryManipulated", {
+MenuGroup:AddToggle("TargetHudOpen", {
 	Default = false,
-	Text = "Status: Manipulated",
+	Text = "Open Target HUD",
 	Callback = function(value)
-		InventoryViewer:SetStatus("Manipulated", value)
+		TargetHud:SetVisible(value)
 	end,
 })
 
-MenuGroup:AddToggle("InventoryWallbangable", {
+MenuGroup:AddToggle("TargetManipulated", {
+	Default = false,
+	Text = "Status: Manipulated",
+	Callback = function(value)
+		TargetHud:SetStatus("Manipulated", value)
+	end,
+})
+
+MenuGroup:AddToggle("TargetWallbangable", {
 	Default = false,
 	Text = "Status: Wallbangable",
 	Callback = function(value)
-		InventoryViewer:SetStatus("Wallbangable", value)
+		TargetHud:SetStatus("Wallbangable", value)
 	end,
 })
 
