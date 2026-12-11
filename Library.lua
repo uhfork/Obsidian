@@ -15261,6 +15261,718 @@ function Library:CreateFarmHud(Info)
 end
 
 
+--[[
+    Library:CreateInventoryViewer({
+        Title = "Inventory",                 -- header text when no player is set
+        Width = 264,                         -- frame width (items wrap into rows)
+        CellSize = 54,                       -- size of each item slot
+        Position = UDim2?,                   -- defaults to the right edge, centred vertically
+        Visible = true,
+        EmptyText = "No items",
+        ShowEquipped = true,                 -- outline the equipped tool with the accent colour
+    })
+
+    Statuses (the pills under the header, e.g. Manipulated / Wallbangable):
+        Viewer:AddStatus("Manipulated")                              -- uses the preset colour, hidden by default
+        Viewer:AddStatus("Wallbangable", { Color = "AccentColor", Text = "Wallbang", Active = true })
+        Viewer:SetStatus("Manipulated", true)                        -- show / hide a status
+        Viewer:SetStatuses({ Manipulated = true, Wallbangable = false })
+        Viewer:GetStatus("Manipulated")                              -- -> Status object or nil
+        Viewer:ClearStatuses()                                       -- hide all
+        Status:SetActive(bool), Status:SetText(str), Status:SetColor(Color3 | "SchemeKey"), Status:Remove()
+        Colours can be a Color3 or a scheme key ("AccentColor", "RedColor", ...) so they follow the theme.
+        Presets live in Library.InventoryStatusPresets.
+
+    Items:
+        local Item = Viewer:AddTool("Glock", 1234567, { Equipped = true, Amount = 2 })
+        Item:SetEquipped(bool), Item:SetName(str), Item:SetImage(id), Item:SetAmount(n?), Item:Remove()
+        Viewer:RemoveAllTools()
+
+    Player:
+        Viewer:SetPlayer(Player)             -- only changes the header
+        Viewer:Track(Player)                 -- header + auto-fills from the Backpack / Character and keeps updating
+        Viewer:Untrack()
+
+    Methods: SetTitle, SetVisible, Toggle, Destroy
+]]
+Library.InventoryStatusPresets = {
+    Manipulated = Color3.fromRGB(255, 170, 50),
+    Wallbangable = Color3.fromRGB(255, 70, 70),
+    Visible = Color3.fromRGB(80, 220, 120),
+    Knocked = Color3.fromRGB(255, 90, 160),
+    Downed = Color3.fromRGB(255, 90, 160),
+    Forcefield = Color3.fromRGB(90, 170, 255),
+    Armored = Color3.fromRGB(150, 160, 255),
+    Friend = Color3.fromRGB(80, 220, 120),
+    Target = "AccentColor",
+}
+Library.InventoryViewers = {}
+
+local function SetThemedProperty(Target: Instance, Property: string, Value: any)
+    local Registry = Library.Registry[Target] or {}
+
+    if typeof(Value) == "string" or typeof(Value) == "function" then
+        Registry[Property] = Value
+        Target[Property] = GetSchemeValue(Value) or (typeof(Value) == "function" and Value()) or Library.Scheme.AccentColor
+    else
+        Registry[Property] = nil
+        Target[Property] = Value
+    end
+
+    if GetTableSize(Registry) > 0 then
+        Library.Registry[Target] = Registry
+    else
+        Library.Registry[Target] = nil
+    end
+end
+
+function Library:CreateInventoryViewer(Info)
+    Info = Info or {}
+
+    local Width = Info.Width or 264
+    local CellSize = Info.CellSize or 54
+    local ShowEquipped = Info.ShowEquipped ~= false
+    local BaseTitle = Info.Title or "Inventory"
+
+    local Viewer = {
+        Items = {},
+        Statuses = {},
+        StatusOrder = 0,
+        ItemOrder = 0,
+        Player = nil,
+        Destroyed = false,
+        Connections = {},
+        TrackConnections = {},
+        TrackedTools = {},
+    }
+
+    --// Frame (same look as the Keybinds indicator)
+    local Holder = New("Frame", {
+        AnchorPoint = Info.Position and Vector2.zero or Vector2.new(1, 0.5),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundColor3 = "BackgroundColor",
+        Position = Info.Position or UDim2.new(1, -6, 0.5, 0),
+        Size = UDim2.fromOffset(Width, 0),
+        Visible = Info.Visible ~= false,
+        ZIndex = 10,
+        Parent = ScreenGui,
+    })
+    table.insert(
+        Library.Corners,
+        New("UICorner", {
+            CornerRadius = UDim.new(0, Library.CornerRadius),
+            Parent = Holder,
+        })
+    )
+    table.insert(
+        Library.Scales,
+        New("UIScale", {
+            Parent = Holder,
+        })
+    )
+    Library:AddOutline(Holder)
+
+    New("UIListLayout", {
+        FillDirection = Enum.FillDirection.Vertical,
+        Parent = Holder,
+    })
+
+    --// Header
+    local Header = New("Frame", {
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 34),
+        LayoutOrder = 1,
+        Parent = Holder,
+    })
+    New("UIPadding", {
+        PaddingLeft = UDim.new(0, 12),
+        PaddingRight = UDim.new(0, 12),
+        Parent = Header,
+    })
+
+    local TitleLabel = New("TextLabel", {
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, -60, 1, 0),
+        Text = BaseTitle,
+        TextSize = 15,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Parent = Header,
+    })
+
+    local CountLabel = New("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0),
+        BackgroundTransparency = 1,
+        Position = UDim2.fromScale(1, 0),
+        Size = UDim2.new(0, 60, 1, 0),
+        Text = "0 items",
+        TextSize = 13,
+        TextTransparency = 0.5,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        Parent = Header,
+    })
+
+    Library:MakeLine(Holder, {
+        Size = UDim2.new(1, 0, 0, 1),
+        LayoutOrder = 2,
+    })
+
+    --// Status pills
+    local StatusBar = New("Frame", {
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 0),
+        LayoutOrder = 3,
+        Visible = false,
+        Parent = Holder,
+    })
+    New("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 5),
+        Wraps = true,
+        Parent = StatusBar,
+    })
+    New("UIPadding", {
+        PaddingLeft = UDim.new(0, 7),
+        PaddingRight = UDim.new(0, 7),
+        PaddingTop = UDim.new(0, 7),
+        Parent = StatusBar,
+    })
+
+    --// Item grid
+    local Container = New("Frame", {
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 0),
+        LayoutOrder = 4,
+        Parent = Holder,
+    })
+    New("UIGridLayout", {
+        CellPadding = UDim2.fromOffset(5, 5),
+        CellSize = UDim2.fromOffset(CellSize, CellSize),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Parent = Container,
+    })
+    New("UIPadding", {
+        PaddingBottom = UDim.new(0, 7),
+        PaddingLeft = UDim.new(0, 7),
+        PaddingRight = UDim.new(0, 7),
+        PaddingTop = UDim.new(0, 7),
+        Parent = Container,
+    })
+
+    local EmptyLabel = New("TextLabel", {
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 22),
+        Text = Info.EmptyText or "No items",
+        TextSize = 13,
+        TextTransparency = 0.5,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        LayoutOrder = 5,
+        Parent = Holder,
+    })
+    New("UIPadding", {
+        PaddingLeft = UDim.new(0, 12),
+        PaddingBottom = UDim.new(0, 6),
+        Parent = EmptyLabel,
+    })
+
+    Library:MakeDraggable(Holder, Header, true)
+
+    if not table.find(Library.DraggableElements, Holder) then
+        table.insert(Library.DraggableElements, Holder)
+    end
+    if not Info.Position then
+        PositionDraggable(Holder, Holder.Position)
+    end
+
+    Viewer.Holder = Holder
+    Viewer.Container = Container
+    Viewer.StatusBar = StatusBar
+
+    --// Helpers
+    local function UpdateCount()
+        local Count = #Viewer.Items
+        CountLabel.Text = string.format("%d %s", Count, Count == 1 and "item" or "items")
+        Container.Visible = Count > 0
+        EmptyLabel.Visible = Count == 0
+    end
+
+    local function UpdateStatusBar()
+        local AnyActive = false
+        for _, Status in Viewer.Statuses do
+            if Status.Active then
+                AnyActive = true
+                break
+            end
+        end
+        StatusBar.Visible = AnyActive
+    end
+
+    local function FadeIn(Targets)
+        for Target, Goal in Targets do
+            local Ok = pcall(function()
+                TweenService:Create(Target, Library.TweenInfo, Goal):Play()
+            end)
+            if not Ok then
+                for Property, Value in Goal do
+                    Target[Property] = Value
+                end
+            end
+        end
+    end
+
+    --// Header
+    function Viewer:SetTitle(Text: string)
+        BaseTitle = Text
+        if not Viewer.Player then
+            TitleLabel.Text = Text
+        end
+    end
+
+    function Viewer:SetPlayer(Player)
+        Viewer.Player = Player
+
+        if not Player then
+            TitleLabel.Text = BaseTitle
+            return
+        end
+
+        local Name = typeof(Player) == "Instance" and Player.Name or tostring(Player)
+        local DisplayName = typeof(Player) == "Instance" and Player:IsA("Player") and Player.DisplayName or nil
+
+        if DisplayName and DisplayName ~= Name then
+            TitleLabel.Text = string.format("%s <font transparency=\"0.5\">@%s</font>", DisplayName, Name)
+        else
+            TitleLabel.Text = Name .. "'s Inventory"
+        end
+    end
+
+    --// Statuses
+    function Viewer:AddStatus(Name: string, StatusInfo)
+        assert(typeof(Name) == "string", "Status name must be a string.")
+
+        if Viewer.Statuses[Name] then
+            return Viewer.Statuses[Name]
+        end
+
+        StatusInfo = StatusInfo or {}
+        Viewer.StatusOrder += 1
+
+        local Status = {
+            Name = Name,
+            Active = StatusInfo.Active == true,
+            Color = StatusInfo.Color or Library.InventoryStatusPresets[Name] or "AccentColor",
+        }
+
+        local Pill = New("Frame", {
+            AutomaticSize = Enum.AutomaticSize.X,
+            BackgroundColor3 = "MainColor",
+            Size = UDim2.fromOffset(0, 20),
+            LayoutOrder = StatusInfo.Order or Viewer.StatusOrder,
+            Visible = Status.Active,
+            Parent = StatusBar,
+        })
+        New("UICorner", {
+            CornerRadius = UDim.new(0, 5),
+            Parent = Pill,
+        })
+        local Stroke = New("UIStroke", {
+            Color = "OutlineColor",
+            Transparency = 0.35,
+            Parent = Pill,
+        })
+        New("UIPadding", {
+            PaddingLeft = UDim.new(0, 7),
+            PaddingRight = UDim.new(0, 8),
+            Parent = Pill,
+        })
+        New("UIListLayout", {
+            FillDirection = Enum.FillDirection.Horizontal,
+            Padding = UDim.new(0, 6),
+            VerticalAlignment = Enum.VerticalAlignment.Center,
+            Parent = Pill,
+        })
+
+        local Dot = New("Frame", {
+            BackgroundColor3 = "AccentColor",
+            Size = UDim2.fromOffset(6, 6),
+            LayoutOrder = 1,
+            Parent = Pill,
+        })
+        New("UICorner", {
+            CornerRadius = UDim.new(1, 0),
+            Parent = Dot,
+        })
+
+        local Label = New("TextLabel", {
+            AutomaticSize = Enum.AutomaticSize.X,
+            BackgroundTransparency = 1,
+            Size = UDim2.fromOffset(0, 20),
+            Text = StatusInfo.Text or Name,
+            TextSize = 12,
+            LayoutOrder = 2,
+            Parent = Pill,
+        })
+
+        function Status:SetColor(Color)
+            Status.Color = Color
+            SetThemedProperty(Dot, "BackgroundColor3", Color)
+            SetThemedProperty(Stroke, "Color", Color)
+        end
+
+        function Status:SetText(Text: string)
+            Label.Text = Text
+        end
+
+        function Status:SetActive(Active: boolean)
+            Status.Active = Active == true
+            Pill.Visible = Status.Active
+            UpdateStatusBar()
+
+            if Status.Active then
+                Label.TextTransparency = 1
+                Dot.BackgroundTransparency = 1
+                FadeIn({
+                    [Label] = { TextTransparency = 0 },
+                    [Dot] = { BackgroundTransparency = 0 },
+                })
+            end
+        end
+        Status.SetVisible = Status.SetActive
+
+        function Status:Remove()
+            Viewer.Statuses[Name] = nil
+            Pill:Destroy()
+            UpdateStatusBar()
+        end
+
+        Status.Pill = Pill
+        Status:SetColor(Status.Color)
+        Viewer.Statuses[Name] = Status
+        UpdateStatusBar()
+
+        return Status
+    end
+
+    function Viewer:GetStatus(Name: string)
+        return Viewer.Statuses[Name]
+    end
+
+    function Viewer:SetStatus(Name: string, Active: boolean, StatusInfo)
+        local Status = Viewer.Statuses[Name] or Viewer:AddStatus(Name, StatusInfo)
+        Status:SetActive(Active ~= false)
+        return Status
+    end
+
+    function Viewer:SetStatuses(Statuses: { [string]: boolean })
+        for Name, Active in Statuses do
+            Viewer:SetStatus(Name, Active == true)
+        end
+    end
+
+    function Viewer:ClearStatuses()
+        for _, Status in Viewer.Statuses do
+            Status:SetActive(false)
+        end
+    end
+
+    --// Items
+    function Viewer:AddTool(Name: string, Image, ItemInfo)
+        ItemInfo = ItemInfo or {}
+        Viewer.ItemOrder += 1
+
+        local Item = {
+            Name = Name,
+            Equipped = false,
+            Order = ItemInfo.Order or Viewer.ItemOrder,
+        }
+
+        local Slot = New("Frame", {
+            BackgroundColor3 = "MainColor",
+            LayoutOrder = Item.Order,
+            Parent = Container,
+        })
+        New("UICorner", {
+            CornerRadius = UDim.new(0, 6),
+            Parent = Slot,
+        })
+        local Stroke = New("UIStroke", {
+            Color = "OutlineColor",
+            Parent = Slot,
+        })
+
+        local Icon = New("ImageLabel", {
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.new(0.5, 0, 0, 5),
+            Size = UDim2.new(1, -18, 1, -22),
+            SizeConstraint = Enum.SizeConstraint.RelativeYY,
+            ScaleType = Enum.ScaleType.Fit,
+            Parent = Slot,
+        })
+
+        local Placeholder = New("TextLabel", {
+            AnchorPoint = Vector2.new(0.5, 0),
+            BackgroundTransparency = 1,
+            Position = UDim2.new(0.5, 0, 0, 5),
+            Size = UDim2.new(1, -10, 1, -22),
+            Text = "",
+            TextSize = 18,
+            TextTransparency = 0.4,
+            Visible = false,
+            Parent = Slot,
+        })
+
+        local NameLabel = New("TextLabel", {
+            AnchorPoint = Vector2.new(0.5, 1),
+            BackgroundTransparency = 1,
+            Position = UDim2.new(0.5, 0, 1, -3),
+            Size = UDim2.new(1, -6, 0, 13),
+            Text = Name,
+            TextSize = 11,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Parent = Slot,
+        })
+
+        local AmountLabel = New("TextLabel", {
+            AnchorPoint = Vector2.new(1, 0),
+            BackgroundTransparency = 1,
+            Position = UDim2.new(1, -4, 0, 2),
+            Size = UDim2.fromOffset(20, 12),
+            Text = "",
+            TextSize = 11,
+            TextTransparency = 0.3,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            Visible = false,
+            Parent = Slot,
+        })
+
+        function Item:SetName(NewName: string)
+            Item.Name = NewName
+            NameLabel.Text = NewName
+            if Placeholder.Visible then
+                Placeholder.Text = string.upper(string.sub(NewName, 1, 1))
+            end
+        end
+
+        function Item:SetImage(NewImage)
+            local CustomIcon = NewImage and Trim(tostring(NewImage)) ~= "" and Library:GetCustomIcon(tostring(NewImage))
+
+            if CustomIcon then
+                Icon.Image = CustomIcon.Url
+                Icon.ImageRectOffset = CustomIcon.ImageRectOffset
+                Icon.ImageRectSize = CustomIcon.ImageRectSize
+                Icon.Visible = true
+                Placeholder.Visible = false
+            else
+                Icon.Visible = false
+                Placeholder.Visible = true
+                Placeholder.Text = string.upper(string.sub(Item.Name, 1, 1))
+            end
+        end
+
+        function Item:SetAmount(Amount: number?)
+            AmountLabel.Visible = Amount ~= nil and Amount > 1
+            AmountLabel.Text = Amount and ("x" .. tostring(Amount)) or ""
+        end
+
+        function Item:SetEquipped(Equipped: boolean)
+            Item.Equipped = Equipped == true
+            Slot.LayoutOrder = (Item.Equipped and -100000 or 0) + Item.Order
+
+            if ShowEquipped then
+                SetThemedProperty(Stroke, "Color", Item.Equipped and "AccentColor" or "OutlineColor")
+                SetThemedProperty(Slot, "BackgroundColor3", Item.Equipped and function()
+                    return Library:GetBetterColor(Library.Scheme.MainColor, 6)
+                end or "MainColor")
+            end
+        end
+
+        function Item:Remove()
+            local Index = table.find(Viewer.Items, Item)
+            if Index then
+                table.remove(Viewer.Items, Index)
+            end
+
+            Slot:Destroy()
+            UpdateCount()
+        end
+
+        Item.Slot = Slot
+        Item:SetImage(Image)
+        Item:SetAmount(ItemInfo.Amount)
+        Item:SetEquipped(ItemInfo.Equipped)
+
+        Icon.ImageTransparency = 1
+        NameLabel.TextTransparency = 1
+        FadeIn({
+            [Icon] = { ImageTransparency = 0 },
+            [NameLabel] = { TextTransparency = 0 },
+        })
+
+        table.insert(Viewer.Items, Item)
+        UpdateCount()
+
+        return Item
+    end
+
+    function Viewer:RemoveAllTools()
+        for Index = #Viewer.Items, 1, -1 do
+            Viewer.Items[Index]:Remove()
+        end
+
+        table.clear(Viewer.Items)
+        table.clear(Viewer.TrackedTools)
+        Viewer.ItemOrder = 0
+        UpdateCount()
+    end
+
+    --// Auto tracking
+    function Viewer:Untrack()
+        for _, Connection in Viewer.TrackConnections do
+            if Connection.Connected then
+                Connection:Disconnect()
+            end
+        end
+        table.clear(Viewer.TrackConnections)
+
+        Viewer.TrackedPlayer = nil
+    end
+
+    local function SyncTools(Player)
+        local Seen = {}
+
+        local function Collect(Parent, Equipped)
+            if not Parent then
+                return
+            end
+
+            for _, Child in Parent:GetChildren() do
+                if Child:IsA("Tool") or Child:IsA("HopperBin") then
+                    Seen[Child] = Equipped
+
+                    local Item = Viewer.TrackedTools[Child]
+                    if not Item then
+                        Item = Viewer:AddTool(Child.Name, Child:IsA("Tool") and Child.TextureId or nil, { Equipped = Equipped })
+                        Viewer.TrackedTools[Child] = Item
+                    elseif Item.Equipped ~= Equipped then
+                        Item:SetEquipped(Equipped)
+                    end
+                end
+            end
+        end
+
+        Collect(Player.Character, true)
+        Collect(Player:FindFirstChildOfClass("Backpack"), false)
+
+        for Tool, Item in Viewer.TrackedTools do
+            if Seen[Tool] == nil then
+                Viewer.TrackedTools[Tool] = nil
+                Item:Remove()
+            end
+        end
+    end
+
+    function Viewer:Track(Player: Player)
+        Viewer:Untrack()
+        Viewer:RemoveAllTools()
+        Viewer:SetPlayer(Player)
+
+        if not Player then
+            return
+        end
+
+        Viewer.TrackedPlayer = Player
+
+        local Queued = false
+        local function Refresh()
+            if Queued then
+                return
+            end
+            Queued = true
+
+            task.defer(function()
+                Queued = false
+                if Viewer.Destroyed or Viewer.TrackedPlayer ~= Player then
+                    return
+                end
+                SyncTools(Player)
+            end)
+        end
+
+        local function Watch(Parent)
+            if not Parent then
+                return
+            end
+
+            table.insert(Viewer.TrackConnections, Parent.ChildAdded:Connect(Refresh))
+            table.insert(Viewer.TrackConnections, Parent.ChildRemoved:Connect(Refresh))
+        end
+
+        Watch(Player.Character)
+        Watch(Player:FindFirstChildOfClass("Backpack"))
+
+        table.insert(Viewer.TrackConnections, Player.CharacterAdded:Connect(function(Character)
+            Watch(Character)
+            Refresh()
+        end))
+        table.insert(Viewer.TrackConnections, Player.ChildAdded:Connect(function(Child)
+            if Child:IsA("Backpack") then
+                Watch(Child)
+                Refresh()
+            end
+        end))
+        table.insert(Viewer.TrackConnections, Player.AncestryChanged:Connect(function(_, Parent)
+            if not Parent then
+                Viewer:Untrack()
+                Viewer:RemoveAllTools()
+            end
+        end))
+
+        SyncTools(Player)
+    end
+
+    --// Visibility
+    function Viewer:SetVisible(Visible: boolean)
+        Holder.Visible = Visible == true
+    end
+
+    function Viewer:Toggle()
+        Holder.Visible = not Holder.Visible
+    end
+
+    function Viewer:Destroy()
+        if Viewer.Destroyed then
+            return
+        end
+        Viewer.Destroyed = true
+
+        Viewer:Untrack()
+
+        local ElementIndex = table.find(Library.DraggableElements, Holder)
+        if ElementIndex then
+            table.remove(Library.DraggableElements, ElementIndex)
+        end
+
+        local ViewerIndex = table.find(Library.InventoryViewers, Viewer)
+        if ViewerIndex then
+            table.remove(Library.InventoryViewers, ViewerIndex)
+        end
+
+        Holder:Destroy()
+    end
+
+    UpdateCount()
+    table.insert(Library.InventoryViewers, Viewer)
+
+    return Viewer
+end
+
+--// Backwards-compatible alias (Library:InventoryViewer())
+Library.InventoryViewer = function(self, Info)
+    return Library:CreateInventoryViewer(Info)
+end
+
 function Library:Unload()
     Library.Unloaded = true
 
@@ -15316,6 +16028,14 @@ function Library:Unload()
         end)
         Library.ActiveFarmHud = nil
     end
+
+    for Index = #Library.InventoryViewers, 1, -1 do
+        local Viewer = Library.InventoryViewers[Index]
+        if Viewer and Viewer.Destroy then
+            pcall(Viewer.Destroy, Viewer)
+        end
+    end
+    table.clear(Library.InventoryViewers)
 
     if ScreenGui then
         ScreenGui:Destroy()

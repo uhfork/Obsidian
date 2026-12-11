@@ -563,6 +563,16 @@ end)
 
 Library:AddDraggableLabel("This is a Draggable Label")
 
+-- Inventory Viewer: same look as the Keybinds indicator, with status pills on top
+local InventoryViewer = Library:CreateInventoryViewer({ Title = "Inventory", Visible = false })
+InventoryViewer:AddStatus("Manipulated")                                  -- preset colour (orange)
+InventoryViewer:AddStatus("Wallbangable")                                 -- preset colour (red)
+InventoryViewer:AddStatus("Target", { Color = "AccentColor", Text = "Locked" }) -- follows the theme accent
+
+-- Viewer:Track(Player) fills the grid from the player's Backpack / Character and keeps it updated.
+-- For manual control use Viewer:AddTool(Name, ImageId, { Equipped = true }) and Viewer:RemoveAllTools().
+InventoryViewer:Track(game:GetService("Players").LocalPlayer)
+
 local MenuGroup = Tabs["UI Settings"]:AddGroupbox({
 	Side = "Left",
 	Name = "Menu",
@@ -574,6 +584,30 @@ MenuGroup:AddToggle("KeybindMenuOpen", {
 	Text = "Open Keybind Menu",
 	Callback = function(value)
 		Library.KeybindFrame.Visible = value
+	end,
+})
+
+MenuGroup:AddToggle("InventoryViewerOpen", {
+	Default = false,
+	Text = "Open Inventory Viewer",
+	Callback = function(value)
+		InventoryViewer:SetVisible(value)
+	end,
+})
+
+MenuGroup:AddToggle("InventoryManipulated", {
+	Default = false,
+	Text = "Status: Manipulated",
+	Callback = function(value)
+		InventoryViewer:SetStatus("Manipulated", value)
+	end,
+})
+
+MenuGroup:AddToggle("InventoryWallbangable", {
+	Default = false,
+	Text = "Status: Wallbangable",
+	Callback = function(value)
+		InventoryViewer:SetStatus("Wallbangable", value)
 	end,
 })
 
