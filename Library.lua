@@ -9949,6 +9949,27 @@ function Library:CreateWindow(WindowInfo)
 
     local function ApplyCompact()
         IsCompact = Window:GetSidebarWidth() == WindowInfo.SidebarCompactWidth
+        if WindowInfo.DisableCompactingSnap then
+            IsCompact = Window:GetSidebarWidth() <= WindowInfo.CompactWidthActivation
+        end
+
+        WindowTitle.Visible = not IsCompact
+        if not WindowInfo.Icon then
+            WindowIcon.Visible = IsCompact
+        end
+
+        for _, Button in Library.TabButtons do
+            if not Button.Icon then
+                continue
+            end
+
+            Button.Label.Visible = not IsCompact
+            Button.Padding.PaddingBottom = UDim.new(0, IsCompact and 8 or 11)
+            Button.Padding.PaddingLeft = UDim.new(0, IsCompact and 8 or 12)
+            Button.Padding.PaddingRight = UDim.new(0, IsCompact and 8 or 12)
+            Button.Padding.PaddingTop = UDim.new(0, IsCompact and 8 or 11)
+            Button.Icon.SizeConstraint = IsCompact and Enum.SizeConstraint.RelativeXY or Enum.SizeConstraint.RelativeYY
+        end
     end
 
     function Window:IsSidebarCompacted()
@@ -10015,7 +10036,7 @@ function Library:CreateWindow(WindowInfo)
         else
             Name = select(1, ...) or "Tab"
             Icon = select(2, ...)
-            Description = select(3, ...) or "No information provided"
+            Description = select(3, ...) or "No information for this tab."
             Fullsize = select(4, ...)
             Order = select(5, ...)
         end
